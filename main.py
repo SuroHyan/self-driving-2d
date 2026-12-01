@@ -24,8 +24,9 @@ FPS = 60
 TURN_RATE = 4.0
 START = (450, 115, 0)
 
-SENSOR_ANGLES = [-30, 30]
 SENSOR_DISTANCE = 25
+SENSOR_ANGLES = [-40, -20, 0, 20, 40]
+KP = 0.03
 
 
 class Car:
@@ -127,20 +128,14 @@ def brain(readings):
     from -1.0 to +1.0."""
     global last_steer
 
-    left, right = readings[0], readings[-1]
+    seen = [angle for angle, on in zip(SENSOR_ANGLES, readings) if on]
 
-    if left and right:
-        last_steer = 0.0
+    if not seen:
+        return last_steer
 
-    elif left and not right:
-        last_steer = -1.0
+    error = sum(seen) / len(seen)
 
-    elif not left and right:
-        last_steer = 1.0
-
-    else:
-        # Պահպանել նախորդ որոշումը
-        pass
+    last_steer = KP * error
 
     return last_steer
   
@@ -174,6 +169,8 @@ def on_line(track, x, y):
 
 def main():
 
+    global last_steer
+
     pygame.init()
 
     screen = pygame.display.set_mode((WIDTH, HEIGHT))
@@ -187,7 +184,12 @@ def main():
 
     autopilot = False
     frames_off_line = 0
+    wobble = 0.0
+    prev_steer = 0.0
+    frames = 0
     steer = 0.0
+    lost_frames = 0
+    safety_stopped = False
 
     running = True
 
@@ -215,17 +217,40 @@ def main():
                 elif event.key == pygame.K_r:
                     car = Car(*START)
                     frames_off_line = 0
+                    wobble = 0.0
+                    prev_steer = 0.0
+                    frames = 0
+                    lost_frames = 0
+                    safety_stopped = False
+                    last_steer = 0.0
 
         readings = read_sensors(car, track)  # SENSE
+        if autopilot and not safety_stopped:
+            if not any(readings):
+                lost_frames += 1
+            else:
+                lost_frames = 0
+
+            if lost_frames >= 30:
+                safety_stopped = True
+
+        elif not autopilot:
+            lost_frames = 0
 
         steer = (
             brain(readings)
             if autopilot
             else keyboard_steer()
-        )                                    # THINK
+        ) 
+        if safety_stopped:
+            car.speed = 0
+            steer = 0.0             # THINK
 
-        car.move(steer)                       # ACT
+        car.move(steer)                   # ACT
 
+        wobble += abs(steer - prev_steer)
+        prev_steer = steer
+        frames += 1
         if not on_line(track, car.x, car.y):
             frames_off_line += 1
 
@@ -245,8 +270,9 @@ def main():
 
         text = (
             f"{mode}   steer {steer:+.2f}   "
-            f"frames off line: {frames_off_line}"
-        )
+            f"frames off line: {frames_off_line}   "
+            f"wobble: {wobble / frames if frames > 0 else 0.0:.3f}"
+)
 
         screen.blit(
             font.render(text, True, (20, 20, 20)),
@@ -262,11 +288,22 @@ def main():
             (12, 36)
         )
 
+   
+
+        if safety_stopped:
+            screen.blit(
+                font.render(
+                    "LINE LOST: STOPPED",
+                    True,
+                    (220, 0, 0)
+                ),
+                (12, 60)
+            )
+
         pygame.display.flip()
         clock.tick(FPS)
 
     pygame.quit()
-
-
 if __name__ == "__main__":
     main()
+
